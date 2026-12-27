@@ -14,7 +14,7 @@ namespace CrawlerTrailers;
 internal class Fleet
 {
     public const int CrawlerIndex = 9;
-    const float SpeedPerTrailer = 0.1f;
+    const float SpeedPerContainer = 0.1f;
     const float HitchReach = 2.5f;
 
     public int Hitched;
@@ -28,16 +28,23 @@ internal class Fleet
     static readonly string SavePath = Path.Combine(Paths.ConfigPath, "CrawlerTrailers.fleet.txt");
     static Dictionary<string, Fleet> fleets;
     static readonly Dictionary<int, Fleet> views = new();
+    static IntPtr driven;
 
-    public static Fleet Of(string id)
+    // Trailers bought as a guest are kept apart, so their parking places stay with that kind of game.
+    public static Fleet Mine
     {
-        fleets ??= Read();
-        if (!fleets.TryGetValue(id, out var fleet)) fleets[id] = fleet = new Fleet();
-        return fleet;
+        get
+        {
+            fleets ??= Read();
+            if (!fleets.TryGetValue("own", out var own)) fleets["own"] = own = new Fleet();
+            if (!MoonCrew.Joined) return own;
+            if (!fleets.TryGetValue("guest", out var guest)) fleets["guest"] = guest = new Fleet { Hitched = own.Owned };
+            return guest;
+        }
     }
 
     public static Fleet OnView(MoonVehicleTrailers follow) =>
-        views.TryGetValue(follow.GetInstanceID(), out var fleet) ? fleet : null;
+        views.TryGetValue(follow.GetInstanceID(), out var fleet) ? fleet : Net.OnView(follow);
 
     [HarmonyPatch(typeof(MoonPrototypeVehicle), "Update")]
     [HarmonyPostfix]
@@ -47,14 +54,17 @@ internal class Fleet
         try
         {
             var view = __instance.AuthoredView;
-            var id = __instance.StorageId;
-            if (view == null || id == null) return;
+            if (view == null || !__instance.IsDriven && __instance.Pointer != driven) return;
+            driven = __instance.Pointer;
             var follow = view.GetComponent<MoonVehicleTrailers>();
             if (follow == null) return;
-            var fleet = Of(id);
+            var fleet = Mine;
+            // The trailers belong to the one Crawler you drove last.
+            views.Clear();
             views[follow.GetInstanceID()] = fleet;
             fleet.Slow(__instance);
-            if (__instance.IsDriven && !MoonCrew.Joined && Keyboard.current != null && Keyboard.current.hKey.wasPressedThisFrame)
+            Net.Post(__instance.StorageId, fleet.Hitched, MoonCrew.Joined ? Net.HostPods(__instance.StorageId) : Cargo.Pods(__instance.StorageId));
+            if (__instance.IsDriven && Keyboard.current != null && Keyboard.current.kKey.wasPressedThisFrame)
                 fleet.ToggleHitch(follow);
         }
         catch (Exception e) { Plugin.Logger.LogError(e); }
@@ -65,7 +75,7 @@ internal class Fleet
         float now = vehicle.SpeedFactor;
         // The game rewrites the factor when upgrades change; that value is the new one to scale.
         if (applied < 0f || !Mathf.Approximately(now, applied)) factor = now;
-        applied = factor * (1f - SpeedPerTrailer * Hitched);
+        applied = factor * (1f - SpeedPerContainer * Cargo.Carried(vehicle));
         vehicle.SpeedFactor = applied;
     }
 

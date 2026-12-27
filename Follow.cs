@@ -64,7 +64,8 @@ internal static class Follow
             if (i >= towed)
             {
                 state.Axle[i] = Vector3.zero;
-                if (owned) Stand(vehicle, trailer, fleet.Parked[i - towed]);
+                // Kept where it is drawn, so hitching checks the same place.
+                if (owned) fleet.Parked[i - towed] = Stand(vehicle, trailer, fleet.Parked[i - towed]);
                 continue;
             }
             float length = -trailer.bogie.z;
@@ -115,11 +116,14 @@ internal static class Follow
         return false;
     }
 
-    static void Stand(Transform vehicle, MoonVehicleTrailers.Trailer trailer, (Vector3 pin, Quaternion turn) parked)
+    static (Vector3, Quaternion) Stand(Transform vehicle, MoonVehicleTrailers.Trailer trailer, (Vector3 pin, Quaternion turn) parked)
     {
         var pin = parked.pin;
-        if (Ground(vehicle, pin, Vector3.up, out var floor)) pin.y = floor.y - trailer.bogie.y;
+        // The moon is round: up is the trailer's own up, not a fixed direction.
+        var up = parked.turn * Vector3.up;
+        if (Ground(vehicle, pin, up, out var floor)) pin += up * (Vector3.Dot(floor - pin, up) - trailer.bogie.y);
         trailer.part.SetPositionAndRotation(pin, parked.turn);
+        return (pin, parked.turn);
     }
 
     static State New(int count) => new()

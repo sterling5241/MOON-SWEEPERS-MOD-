@@ -12,11 +12,16 @@ Buy and tow up to 4 trailers behind the Crater Crawler. Windows / Steam. Still b
 ## How to use
 
 - In the garage, open the Crater Crawler page and click Buy Trailer (same price as a Crawler).
-- Back the Crawler up to the parked trailer and press H to hitch it.
-- Press H away from a parked trailer to unhitch the last one.
-- Each trailer lowers top speed by 10%.
+- Back the Crawler up to the parked trailer and press K to hitch it.
+- Press K away from a parked trailer to unhitch the last one.
+- Each container you carry lowers top speed by 10%. Empty trailers do not slow you.
 
-Multiplayer: only people with the mod see trailers, and buying and cargo are off.
+Multiplayer:
+
+- Hosting works like single player, whether or not the others have the mod.
+- As a guest you can buy, hitch and tow too, whether or not the host has the mod.
+- If the host has the mod, guests can also carry extra containers and pay for trailers. Without it, a guest carries one container and may not be charged.
+- Players with the mod see each other's hitched trailers. Players without it see a normal Crawler.
 
 To remove it: delete `winhttp.dll` from the game folder.
 

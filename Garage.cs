@@ -25,39 +25,58 @@ internal static class Garage
     static void Show(MoonGarageMenu menu)
     {
         var card = menu.shown;
-        var id = Storage(menu);
-        bool wanted = menu.IsOpen && id != null && !MoonCrew.Joined && card != null && card.vehicle == Fleet.CrawlerIndex
+        bool wanted = menu.IsOpen && card != null && card.vehicle == Fleet.CrawlerIndex
             && menu.vehiclesPage.gameObject.activeInHierarchy;
         if (button == null || owner != menu)
         {
-            if (!wanted || menu.action == null) return;
-            button = UnityEngine.Object.Instantiate(menu.action.gameObject, menu.action.transform.parent).GetComponent<Button>();
+            if (!wanted || menu.action == null || menu.second == null) return;
+            // The second button (Store) has the enabled look; the copy goes in the empty space under the message line.
+            button = UnityEngine.Object.Instantiate(menu.second.gameObject, menu.action.transform.parent).GetComponent<Button>();
             button.name = "Buy trailer";
             var rect = button.GetComponent<RectTransform>();
             var from = menu.action.GetComponent<RectTransform>();
-            rect.anchoredPosition = from.anchoredPosition + new Vector2(0f, from.rect.height + 8f);
+            rect.anchorMin = from.anchorMin;
+            rect.anchorMax = from.anchorMax;
+            rect.pivot = from.pivot;
+            rect.sizeDelta = new Vector2(520f, 84f);
+            rect.anchoredPosition = new Vector2(292f, -660f);
             owner = menu;
+            Plugin.Logger.LogInfo($"buy button made at {rect.anchoredPosition}, size {rect.rect.size}, in {rect.parent.name}");
         }
         button.gameObject.SetActive(wanted);
         if (!wanted) return;
 
         var world = menu.World;
-        var fleet = Fleet.Of(id);
+        var fleet = Fleet.Mine;
         bool full = fleet.Owned >= Patch.Count;
         button.interactable = !full;
-        var label = button.GetComponentInChildren<TMP_Text>();
+        var label = Label(button);
         if (label != null)
             label.text = full ? $"TRAILERS {fleet.Owned}/{Patch.Count}"
                 : $"BUY TRAILER {fleet.Owned}/{Patch.Count}  {world.PriceTag(world.VehiclePrice(Fleet.CrawlerIndex))}";
     }
 
-    static string Storage(MoonGarageMenu menu)
+    // The copy also carries the controller hint; only the largest text is the button's own label.
+    static TMP_Text Label(Button from)
     {
-        var world = menu.World;
-        if (world == null || menu.Player == null) return null;
-        var id = MoonWorld.GarageVehicleStorage(menu.Garage, Fleet.CrawlerIndex, menu.Player);
-        // Trailers are sold for a Crawler that is already owned.
-        return id != null && world.OwnedVehicleAt(id) != null ? id : null;
+        var texts = from.GetComponentsInChildren<TMP_Text>(true);
+        TMP_Text main = null;
+        foreach (var text in texts)
+            if (main == null || text.fontSize > main.fontSize) main = text;
+        foreach (var text in texts)
+        {
+            if (text == main) continue;
+            var part = text.transform;
+            while (part.parent != from.transform) part = part.parent;
+            if (!main.transform.IsChildOf(part)) part.gameObject.SetActive(false);
+        }
+        if (main != null)
+        {
+            main.gameObject.SetActive(true);
+            main.enableAutoSizing = true;
+            main.fontSizeMin = 14f;
+        }
+        return main;
     }
 
     [HarmonyPatch(typeof(Button), nameof(Button.OnPointerClick))]
@@ -72,24 +91,35 @@ internal static class Garage
     static void Buy(MoonGarageMenu menu)
     {
         var world = menu.World;
-        var id = Storage(menu);
-        if (id == null) return;
-        var fleet = Fleet.Of(id);
+        var fleet = Fleet.Mine;
         if (fleet.Owned >= Patch.Count) return;
         var garage = MoonGarage.Find(world, menu.Garage);
         if (garage == null) return;
-        if (!world.wallets.TrySpend(menu.Player, world.VehiclePrice(Fleet.CrawlerIndex)))
-        {
-            menu.ShowStatus("Not enough money for a trailer.", false);
-            return;
-        }
         // Parked side by side next to the Crawler's parking spot, facing the same way.
         var spot = garage.Spot(Fleet.CrawlerIndex);
         var side = spot.rotation * Vector3.right;
-        fleet.Parked.Add((spot.position + side * 5f * (fleet.Owned + 1) + Vector3.up, spot.rotation));
-        world.progressDirty = true;
-        Fleet.Save();
-        menu.ShowStatus("Trailer bought. Back up to it and press H.", true);
-        Plugin.Logger.LogInfo($"trailer bought, now {fleet.Owned}");
+        var place = (spot.position + side * 5f * (fleet.Owned + 1) + spot.rotation * Vector3.up, spot.rotation);
+        void Deliver(bool paid)
+        {
+            if (!paid)
+            {
+                menu.ShowStatus("Not enough money for a trailer.", false);
+                return;
+            }
+            fleet.Parked.Add(place);
+            world.progressDirty = true;
+            Fleet.Save();
+            menu.ShowStatus("Trailer bought. Back up to it and press K.", true);
+            Plugin.Logger.LogInfo($"trailer bought, now {fleet.Owned}");
+        }
+
+        // As a guest the money is the host's: a host with the mod takes it.
+        if (MoonCrew.Joined && Net.HostHasMod)
+        {
+            if (Net.Busy) return;
+            menu.ShowStatus("Asking the host...", true);
+            Net.Request("buy", "-", Deliver);
+        }
+        else Deliver(world.wallets.TrySpend(menu.Player, world.VehiclePrice(Fleet.CrawlerIndex)));
     }
 }

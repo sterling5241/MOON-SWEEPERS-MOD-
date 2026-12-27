@@ -35,20 +35,21 @@ internal static class Cargo
         var world = vehicle.World;
         var view = vehicle.AuthoredView;
         var id = vehicle.StorageId;
-        // Multiplayer keeps the host in charge of cargo, so it is left alone there.
-        if (world == null || view == null || id == null || world.Legacy || MoonCrew.Joined) return;
+        if (world == null || view == null || id == null || world.Legacy) return;
+        bool guest = MoonCrew.Joined;
 
-        loads ??= Read();
-        if (!loads.TryGetValue(id, out var pods)) loads[id] = pods = new List<Pod>();
-        Show(view.transform, pods.Count);
+        int full = guest ? Net.HostPods(id) : Pods(id);
+        Show(view.transform, full);
+        // A guest's containers can only be moved by a host with the mod.
+        if (guest && (!Net.HostHasMod || Net.Busy)) return;
 
         var owned = world.OwnedVehicleAt(id);
         if (owned == null || !world.vehicleStorage.TryGetValue(id, out var bed)) return;
 
         bool loaded = !owned.containerRemoved && bed.kilograms > 0;
         bool podNearby = world.NearbyFreight(view.transform.position, out _) > 0;
-        string action = loaded && podNearby && pods.Count < Fleet.Of(id).Hitched ? "stow"
-            : !loaded && !podNearby && pods.Count > 0 ? "load"
+        string action = loaded && podNearby && full < Fleet.Mine.Hitched ? "stow"
+            : !loaded && !podNearby && full > 0 ? "load"
             : null;
 
         // Wait for the state to hold, so a half-loaded save or a crane swap is not acted on.
@@ -61,8 +62,36 @@ internal static class Cargo
         if (Time.unscaledTime - since < Settle) return;
         pending = null;
 
-        if (action == "stow")
+        if (guest) Net.Request(action, id, ok => Plugin.Logger.LogInfo($"host answered {action}: {ok}"));
+        else if (Move(world, id, action == "stow")) Show(view.transform, Pods(id));
+    }
+
+    public static int Pods(string id)
+    {
+        loads ??= Read();
+        return loads.TryGetValue(id, out var pods) ? pods.Count : 0;
+    }
+
+    // Every Crawler's trailer containers, as the host tells them to guests.
+    public static string Summary()
+    {
+        loads ??= Read();
+        var text = "";
+        foreach (var entry in loads) text += $"|{entry.Key}={entry.Value.Count}";
+        return text;
+    }
+
+    public static bool Move(MoonWorld world, string id, bool stow)
+    {
+        loads ??= Read();
+        if (!loads.TryGetValue(id, out var pods)) loads[id] = pods = new List<Pod>();
+        var owned = world.OwnedVehicleAt(id);
+        if (owned == null || !world.vehicleStorage.TryGetValue(id, out var bed)) return false;
+        bool loaded = !owned.containerRemoved && bed.kilograms > 0;
+
+        if (stow)
         {
+            if (!loaded || pods.Count >= Patch.Count) return false;
             pods.Add(new Pod(bed.kilograms, bed.capacity, owned.compressedContainer));
             bed.kilograms = 0;
             owned.containerRemoved = true;
@@ -70,6 +99,7 @@ internal static class Cargo
         }
         else
         {
+            if (loaded || pods.Count == 0) return false;
             var pod = pods[^1];
             pods.RemoveAt(pods.Count - 1);
             bed.capacity = pod.Capacity;
@@ -81,11 +111,24 @@ internal static class Cargo
         world.progressDirty = true;
         world.parkedViewsDirty = true;
         Write();
-        Show(view.transform, pods.Count);
-        Plugin.Logger.LogInfo($"{action}: {pods.Count} of {Patch.Count} trailers full");
+        Plugin.Logger.LogInfo($"{(stow ? "stow" : "load")}: {pods.Count} containers in trailers of {id}");
+        return true;
     }
 
-    static void Show(Transform vehicle, int full)
+    // Containers being hauled: the one on the bed and, outside a guest game, those in the trailers.
+    public static int Carried(MoonPrototypeVehicle vehicle)
+    {
+        var world = vehicle.World;
+        var id = vehicle.StorageId;
+        if (world == null || id == null) return 0;
+
+        var owned = world.OwnedVehicleAt(id);
+        int count = owned != null && !owned.containerRemoved
+            && world.vehicleStorage.TryGetValue(id, out var bed) && bed.kilograms > 0 ? 1 : 0;
+        return count + (MoonCrew.Joined ? Net.HostPods(id) : Pods(id));
+    }
+
+    public static void Show(Transform vehicle, int full)
     {
         for (int i = 0; i < Patch.Count; i++)
         {

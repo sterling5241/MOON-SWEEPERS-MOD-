@@ -25,6 +25,7 @@ public class Plugin : BasePlugin
         harmony.PatchAll(typeof(Follow));
         harmony.PatchAll(typeof(Fleet));
         harmony.PatchAll(typeof(Garage));
+        harmony.PatchAll(typeof(Net));
         Log.LogInfo("Crawler Trailers loaded");
     }
 }
