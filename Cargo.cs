@@ -1,0 +1,122 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using BepInEx;
+using HarmonyLib;
+using MoonCleaners;
+using UnityEngine;
+
+namespace CrawlerTrailers;
+
+internal static class Cargo
+{
+    const int CrawlerIndex = 9;
+    const float Settle = 2f;
+
+    record struct Pod(double Kg, double Capacity, bool Compressed);
+
+    static readonly string SavePath = Path.Combine(Paths.ConfigPath, "CrawlerTrailers.cargo.txt");
+    static Dictionary<string, List<Pod>> loads;
+    static string pending;
+    static float since;
+
+    [HarmonyPatch(typeof(MoonPrototypeVehicle), "Update")]
+    [HarmonyPostfix]
+    static void AfterUpdate(MoonPrototypeVehicle __instance)
+    {
+        if (__instance.Index != CrawlerIndex || !__instance.IsDriven) return;
+        try { Run(__instance); }
+        catch (Exception e) { Plugin.Logger.LogError(e); }
+    }
+
+    static void Run(MoonPrototypeVehicle vehicle)
+    {
+        var world = vehicle.World;
+        var view = vehicle.AuthoredView;
+        var id = vehicle.StorageId;
+        // Multiplayer keeps the host in charge of cargo, so it is left alone there.
+        if (world == null || view == null || id == null || world.Legacy || MoonCrew.Joined) return;
+
+        loads ??= Read();
+        if (!loads.TryGetValue(id, out var pods)) loads[id] = pods = new List<Pod>();
+        Show(view.transform, pods.Count);
+
+        var owned = world.OwnedVehicleAt(id);
+        if (owned == null || !world.vehicleStorage.TryGetValue(id, out var bed)) return;
+
+        bool loaded = !owned.containerRemoved && bed.kilograms > 0;
+        bool podNearby = world.NearbyFreight(view.transform.position, out _) > 0;
+        string action = loaded && podNearby && pods.Count < Fleet.Of(id).Hitched ? "stow"
+            : !loaded && !podNearby && pods.Count > 0 ? "load"
+            : null;
+
+        // Wait for the state to hold, so a half-loaded save or a crane swap is not acted on.
+        if (action == null || pending != action + id)
+        {
+            pending = action == null ? null : action + id;
+            since = Time.unscaledTime;
+            return;
+        }
+        if (Time.unscaledTime - since < Settle) return;
+        pending = null;
+
+        if (action == "stow")
+        {
+            pods.Add(new Pod(bed.kilograms, bed.capacity, owned.compressedContainer));
+            bed.kilograms = 0;
+            owned.containerRemoved = true;
+            owned.compressedContainer = false;
+        }
+        else
+        {
+            var pod = pods[^1];
+            pods.RemoveAt(pods.Count - 1);
+            bed.capacity = pod.Capacity;
+            bed.kilograms = pod.Kg;
+            owned.containerRemoved = false;
+            owned.compressedContainer = pod.Compressed;
+        }
+        world.OwnedVehiclesRevision++;
+        world.progressDirty = true;
+        world.parkedViewsDirty = true;
+        Write();
+        Show(view.transform, pods.Count);
+        Plugin.Logger.LogInfo($"{action}: {pods.Count} of {Patch.Count} trailers full");
+    }
+
+    static void Show(Transform vehicle, int full)
+    {
+        for (int i = 0; i < Patch.Count; i++)
+        {
+            var trailer = vehicle.Find("Trailer " + (i + 1));
+            if (trailer == null) return;
+            var freight = Patch.FindDeep(trailer.GetChild(0), "Freight");
+            if (freight != null) freight.gameObject.SetActive(i < full);
+        }
+    }
+
+    static Dictionary<string, List<Pod>> Read()
+    {
+        var result = new Dictionary<string, List<Pod>>();
+        if (!File.Exists(SavePath)) return result;
+        foreach (var line in File.ReadAllLines(SavePath))
+        {
+            var f = line.Split('\t');
+            if (f.Length != 4) continue;
+            if (!result.TryGetValue(f[0], out var pods)) result[f[0]] = pods = new List<Pod>();
+            pods.Add(new Pod(double.Parse(f[1], CultureInfo.InvariantCulture), double.Parse(f[2], CultureInfo.InvariantCulture), bool.Parse(f[3])));
+        }
+        return result;
+    }
+
+    static void Write()
+    {
+        var lines = new List<string>();
+        foreach (var vehicle in loads)
+            foreach (var p in vehicle.Value)
+                lines.Add(vehicle.Key + "\t" + p.Kg.ToString("R", CultureInfo.InvariantCulture) + "\t"
+                    + p.Capacity.ToString("R", CultureInfo.InvariantCulture) + "\t" + p.Compressed);
+        File.WriteAllLines(SavePath, lines);
+    }
+}
