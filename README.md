@@ -8,7 +8,7 @@ Download the ZIP, unzip it, and drag and drop everything into your Moon Sweepers
 
 ## How to use
 
-- In the garage, open the Crater Crawler page and click Buy Trailer (same price as a Crawler).
+- In the garage, open the Trailers tab and buy one (same price as a Crawler).
 - Back the Crawler up to the parked trailer and press K to hitch it.
 - Press K away from a parked trailer to unhitch the last one.
 - Each container you carry lowers top speed by 10%. Empty trailers do not slow you.
